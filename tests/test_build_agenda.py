@@ -312,6 +312,20 @@ class AgendaBuilderTests(unittest.TestCase):
         self.assertEqual(profile["club"]["language"], "zh")
         self.assertNotIn("meeting", profile)
 
+    def test_meeting_location_is_sufficient_without_a_default_location(self) -> None:
+        data = example()
+        data["club"].pop("default_location", None)
+        data["meeting"]["location"] = "本期临时会场"
+
+        result, errors, _ = BUILDER.build_agenda(data)
+
+        self.assertEqual(errors, [])
+        self.assertEqual(result["meeting"]["location"], "本期临时会场")
+
+        data["meeting"].pop("location")
+        _, errors, _ = BUILDER.build_agenda(data)
+        self.assertIn("meeting location is unresolved", errors)
+
     def test_stored_club_profile_path_is_stable_and_name_specific(self) -> None:
         first = BUILDER.stored_club_profile_path("星河头马演讲俱乐部")
         same = BUILDER.stored_club_profile_path("  星河头马演讲俱乐部  ")

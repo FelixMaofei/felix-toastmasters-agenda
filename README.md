@@ -6,7 +6,7 @@
 
 支持中文、英文和中英双语，生成 PNG 与 PDF。
 
-当前正式版为 V4.2。Codex、WorkBuddy 和豆包 Work 使用同一份运行包。
+当前正式版为 V4.2。Codex、WorkBuddy 和豆包 Work 使用同一份运行包。仓库源码已更新 Super AI Lab 现名与地点处理；下方 V4.2 Release 附件仍是此前版本，最新改动可从源码使用或按文末命令打包。
 
 ## 使用方式
 
@@ -49,11 +49,11 @@ unzip ~/Downloads/felix-toastmasters-agenda-local.zip -d ~/.workbuddy/skills
 
 第一次使用某个俱乐部时，Skill 可以根据已确认资料建立本机 profile，保存俱乐部名称、语言、固定信息和授权素材。以后每期只提供角色与变化即可。
 
-本版本还内置一份经过授权公开的明源云 AI Lab 头马俱乐部 Profile。安装后可直接继承俱乐部简介、常用地点、当前官员、入会规则和嘉宾可参与环节；本期输入仍具有最高优先级。
+当前源码内置 Super AI Lab头马俱乐部现用 Profile，并保留原明源云 AI Lab Profile 供历史会单使用。现用资料继承俱乐部简介、官员和已确认固定内容；地点及入会条件按本次材料确认；本期输入仍具有最高优先级。
 
 本期明确事实永远优先于 profile：例如本期地点、特殊工作坊、临时时长和负责人会覆盖旧资料，但不会自动改成以后默认。经过授权公开的 profile 可随 Skill 安装；其他俱乐部资料和自有 Logo 保存在用户本机。Toastmasters 官方 Logo 和离线字体随运行包提供，无需联网查找。
 
-`profiles/` 中收录经过授权公开的明源云 AI Lab 真实 profile，并随 V4.2 统一运行包安装。`examples/mingyuan-ai-lab/` 另提供人物匿名化的完整讲解示例，包含 profile、本期输入、文字确认稿以及一页 A4 PNG/PDF。用户自己创建或修改的私有 profile 仍保存在本机，不进入 Git。
+`profiles/` 中收录经过授权公开的俱乐部资料：Super AI Lab 现名版本与原明源云 AI Lab 历史版本，从当前源码打包时会一并收录。`examples/mingyuan-ai-lab/` 另提供人物匿名化的完整讲解示例，包含 profile、本期输入、文字确认稿以及一页 A4 PNG/PDF。用户自己创建或修改的私有 profile 仍保存在本机，不进入 Git。
 
 ## 维护与验证
 

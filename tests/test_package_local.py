@@ -70,10 +70,13 @@ class LocalPackageTests(unittest.TestCase):
             self.assertFalse((package_dir / "assets" / "themes").exists())
             self.assertFalse((package_dir / "assets" / "icons").exists())
             bundled_profiles = list((package_dir / "profiles").glob("*.json"))
-            self.assertEqual(len(bundled_profiles), 1)
-            profile = json.loads(bundled_profiles[0].read_text(encoding="utf-8"))
+            self.assertEqual(len(bundled_profiles), 2)
             self.assertEqual(
-                profile["club"]["name"], "明源云AI Lab头马俱乐部"
+                {
+                    json.loads(path.read_text(encoding="utf-8"))["club"]["name"]
+                    for path in bundled_profiles
+                },
+                {"明源云AI Lab头马俱乐部", "Super AI Lab头马俱乐部"},
             )
 
             skill_text = (package_dir / "SKILL.md").read_text(encoding="utf-8")

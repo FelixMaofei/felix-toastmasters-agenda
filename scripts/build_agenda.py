@@ -2136,7 +2136,7 @@ def build_agenda(
     if not isinstance(club, dict):
         errors.append("club must be an object")
         club = {}
-    for field in ("name", "default_location", "language"):
+    for field in ("name", "language"):
         if is_unresolved(club.get(field)):
             errors.append(f"club.{field} is required")
     language = str(club.get("language", "zh")).strip().lower()
