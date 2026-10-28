@@ -47,7 +47,7 @@ unzip ~/Downloads/felix-toastmasters-agenda-local.zip -d ~/.workbuddy/skills
 
 ## 本地俱乐部资料
 
-第一次使用某个俱乐部时，Skill 可以根据已确认资料建立本机 profile，保存俱乐部名称、语言、固定信息和授权素材。以后每期只提供角色与变化即可。
+第一次使用某个俱乐部时，经你同意保存后，Skill 会根据已确认资料建立本机 profile，保存俱乐部名称、语言、固定信息和授权素材；不同意保存也照常生成本期会单。以后每期只提供角色与变化即可。
 
 当前源码内置 Super AI Lab头马俱乐部现用 Profile，并保留原明源云 AI Lab Profile 供历史会单使用。现用资料继承俱乐部简介、官员和已确认固定内容；地点及入会条件按本次材料确认；本期输入仍具有最高优先级。
 

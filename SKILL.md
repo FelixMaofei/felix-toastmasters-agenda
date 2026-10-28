@@ -33,7 +33,7 @@ Super AI Lab头马俱乐部是原明源云 AI Lab 的现名。日常新任务即
 
 > 这些属于俱乐部长期资料。是否为你保存？保存后，下次做会单不用再重复提供，只需告诉我本期角色接龙和变化。
 
-用户选择保存时才更新已有 profile；主题、演讲、当期角色、临时地点和特殊环节永远不写入 profile。本期明确事实始终优先于 profile。
+用户选择保存时才创建或更新 profile；主题、演讲、当期角色、临时地点和特殊环节永远不写入 profile。本期明确事实始终优先于 profile。
 
 Skill 可以内置经过授权公开的俱乐部 profile。命中内置 profile 时直接沿用并告诉用户下次只需提供本期角色与变化；用户后续确认的本地 profile 优先于内置版本。
 
@@ -52,7 +52,7 @@ python3 "$SKILL_DIR/scripts/run_agenda.py" confirm meeting.json \
   --club-profile "俱乐部完整名称" --output-dir output
 ```
 
-用户明确要求保存长期资料时增加 `--update-club-profile`。程序自行查找 profile；Agent 不预读 profile、源码、目录或命令帮助。
+用户明确要求保存长期资料时增加 `--update-club-profile`，新建和更新都需要此标记。不带标记时只复用已有本地或内置 profile；没有可复用资料也照常生成本期会单，不自动保存长期资料。程序自行查找 profile；Agent 不预读 profile、源码、目录或命令帮助。
 
 程序检查后，按实际结果继续和用户沟通：
 

@@ -849,14 +849,6 @@ def compute_facts(
         elif bundled_profile_used and profile_source_path is not None:
             saved_profile_path = profile_source_path
             profile_status = "bundled"
-        elif stored_profile_path:
-            builder.write_club_profile(
-                data,
-                stored_profile_path,
-                source_dir=input_path.parent,
-            )
-            saved_profile_path = stored_profile_path
-            profile_status = "created"
     except (OSError, ValueError) as exc:
         return (
             2,

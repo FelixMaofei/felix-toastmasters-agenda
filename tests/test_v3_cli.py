@@ -409,6 +409,7 @@ class V3RunnerTests(unittest.TestCase):
                 output_dir,
                 club_profile=data["club"]["name"],
                 profile_root=profile_root,
+                update_club_profile=True,
             )
             self.assertEqual(code, 0)
             self.assertEqual(created["profile"]["status"], "created")
@@ -1052,7 +1053,9 @@ class V3RunnerTests(unittest.TestCase):
                 view_patch=None,
             )
 
-            for _ in range(2):
+            for attempt in range(2):
+                # Creating the profile requires explicit consent; the second run reuses it.
+                args.update_club_profile = attempt == 0
                 stdout = io.StringIO()
                 with mock.patch.object(
                     RUNNER, "run_json_command", side_effect=fake_export
