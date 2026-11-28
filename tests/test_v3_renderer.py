@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import importlib.util
 import re
+import shutil
 import tempfile
 import unittest
 from copy import deepcopy
@@ -554,6 +555,34 @@ class V3AgendaBrowserRegressionTests(unittest.TestCase):
         self.assertIsNotNone(report)
         assert report is not None
         self.assertIs(report.get("ok"), True)
+
+    def test_unicode_range_font_subsetting_shrinks_real_html_without_breaking_self_containment(
+        self,
+    ) -> None:
+        html = RENDERER.render_agenda(computed_case(), view_case(), skill_dir=ROOT)
+        self.assertIn("data:font/woff2;base64,", html)
+        self.assertNotIn("file://", html)
+        self.assertNotIn("url(./files/", html)
+        # Full unsubsetted bundle is ~6.28 MB; subsetting should stay well under 2.5 MB.
+        self.assertLess(len(html.encode("utf-8")), 2_500_000)
+
+    def test_renders_cleanly_without_binary_png_or_bundled_fonts(self) -> None:
+        with tempfile.TemporaryDirectory() as temp_dir:
+            lite_root = Path(temp_dir)
+            assets_dir = lite_root / "assets"
+            assets_dir.mkdir(parents=True)
+            shutil.copy2(ROOT / "assets" / "agenda.css", assets_dir / "agenda.css")
+            shutil.copy2(
+                ROOT / "assets" / "toastmasters-logo.png.b64.txt",
+                assets_dir / "toastmasters-logo.png.b64.txt",
+            )
+            html = RENDERER.render_agenda(
+                computed_case(), view_case(), skill_dir=lite_root
+            )
+            self.assertIn('data-bundled-font="0"', html)
+            self.assertIn("data:image/png;base64,", html)
+            self.assertNotIn("data:font/woff2;base64,", html)
+            self.assertIn("PingFang SC", html)
 
 
 if __name__ == "__main__":

@@ -453,6 +453,84 @@ class SimpleInputTests(unittest.TestCase):
             payload = json.loads(failure.stderr)
             self.assertEqual(payload["errors"][0]["code"], "ambiguous_role")
 
+    def test_bilingual_composite_role_and_anchor_labels_are_supported(self) -> None:
+        data = minimal()
+        data["roles"] = [
+            {"role": "Timer / 时间官", "person": "Alice"},
+            {"role": "General Evaluator / 总点评", "person": "Bob"},
+            {"role": "嘉宾介绍 | Guest Introduction", "person": "Carol"},
+        ]
+        data["special"] = [
+            {
+                "title": "AI Workshop",
+                "owner": "Dora",
+                "minutes": 20,
+                "after": "Guest Introduction / 嘉宾介绍",
+            }
+        ]
+        result = SIMPLE.convert_simple_input(data)
+        self.assertEqual(
+            [row["id"] for row in result["roles"]],
+            ["timer", "general_evaluator", "guest_host"],
+        )
+        self.assertEqual(
+            result["special_segments"][0]["after"], "guest_introduction"
+        )
+
+    def test_misplaced_roles_and_legacy_keys_return_actionable_hints(self) -> None:
+        data = minimal()
+        data["prepared_speeches"] = []
+        data["roles"] = [
+            {"id": "timer", "person": "Alice"},
+            {"role": "即兴主持", "person": "Bob"},
+            {"role": "拍照官", "person": "Carol"},
+        ]
+        with self.assertRaises(SIMPLE.SimpleInputError) as caught:
+            SIMPLE.convert_simple_input(data)
+        messages = {issue["path"]: issue["message"] for issue in caught.exception.errors}
+        self.assertIn("use 'speeches'", messages["prepared_speeches"])
+        self.assertIn("use 'role'", messages["roles[0].id"])
+        self.assertIn("impromptu.host", messages["roles[1].role"])
+        self.assertIn("backstage[]", messages["roles[2].role"])
+
+    def test_forgiving_clocks_string_durations_and_extra_aliases(self) -> None:
+        data = minimal()
+        data["meeting"]["start"] = "19：30-21：30"
+        data["meeting"].pop("end", None)
+        data["roles"] = [
+            {"role": "规则宣讲官", "person": "A"},
+            {"role": "大会主持人", "person": "B"},
+            {"role": "来宾介绍", "person": "C"},
+            {"role": "总评", "person": "D"},
+            {"role": "颁奖官", "person": "E"},
+        ]
+        data["speeches"] = [
+            {
+                "speaker": "F",
+                "title": "Ice Breaker",
+                "minutes": "4-6分钟",
+                "evaluator": "G",
+                "evaluation_minutes": "3 min",
+            }
+        ]
+        data["impromptu"] = {
+            "host": "H",
+            "minutes": "15分钟",
+            "evaluator": "I",
+            "evaluation_minutes": "7.5 min",
+        }
+        data["backstage"] = [{"role": "控场", "person": "J"}]
+        data["agenda_overrides"] = None
+        result = SIMPLE.convert_simple_input(data)
+        self.assertEqual(result["meeting"]["start"], "19:30")
+        self.assertEqual(result["meeting"]["end"], "21:30")
+        self.assertEqual(result["prepared_speeches"][0]["minutes"], 6)
+        self.assertEqual(result["prepared_speeches"][0]["evaluation_minutes"], 3)
+        self.assertEqual(result["impromptu"]["minutes"], 15)
+        self.assertEqual(result["impromptu"]["evaluation_minutes"], 7.5)
+        self.assertEqual(result["backstage"][0]["id"], "slides")
+        self.assertNotIn("agenda_overrides", result)
+
 
 if __name__ == "__main__":
     unittest.main()

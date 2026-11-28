@@ -14,10 +14,11 @@
 - 俱乐部简介、常用地点、语言、官员名单、真实入会方式和入会二维码可以进入 profile，但必须先问用户保存还是仅本期；主题、演讲、当期角色、临时地点和特殊环节永远不进入 profile。
 - 经过授权公开的 profile 可以随 Skill 内置。读取顺序为：用户本地 profile → Skill 内置公开 profile → 当前输入初始化；无论来源如何，本期明确事实优先。
 
-## 最小结构
+## 最小结构（`simple_version: 1`）
 
 ```json
 {
+  "simple_version": 1,
   "club": {
     "name": "Example Toastmasters Club",
     "default_location": "Meeting Room",
@@ -33,13 +34,15 @@
     "president": "Member B"
   },
   "roles": [],
-  "prepared_speeches": [],
+  "speeches": [],
   "impromptu": null,
   "backstage": [],
-  "special_segments": [],
+  "special": [],
   "agenda_overrides": []
 }
 ```
+
+> 注：如果省略 `simple_version`，程序仍兼容旧版 canonical 键名（`roles[].id`、`prepared_speeches`、`special_segments`、`backstage[].id`）；日常推荐统一使用 `simple_version: 1`。
 
 `club.language` 可为：
 
@@ -76,10 +79,10 @@ python3 "$SKILL_DIR/scripts/run_agenda.py" confirm meeting.json \
 
 ## 角色、演讲与即兴
 
-角色格式：
+角色格式（`simple_version: 1` 使用 `role` 键，支持中文、英文及中英合并写法如 `"Timer / 时间官"`）：
 
 ```json
-{"id": "timer", "person": "Member C"}
+{"role": "时间官", "person": "Member C"}
 ```
 
 常用角色 ID：
@@ -132,24 +135,24 @@ python3 "$SKILL_DIR/scripts/run_agenda.py" confirm meeting.json \
 
 ## 幕后团队和特殊环节
 
-幕后角色不单独生成台前环节：
+幕后角色不单独生成台前环节（不要放进 `roles`）：
 
 ```json
-{"backstage": [{"id": "photographer", "person": "Member H", "label": "Photographer"}]}
+{"backstage": [{"role": "photographer", "person": "Member H", "label": "Photographer"}]}
 ```
 
-常用 ID 为 `photographer`、`slides`、`voting`，也可保留接龙中的其他 ID 与显示名称。
+常用角色名为 `photographer`（拍照官）、`slides`（场控/PPT）、`voting`（投票链接），也可保留接龙中的其他显示名称。
 
 特殊环节必须同时具有标题、真实负责人、时长和相对位置：
 
 ```json
 {
-  "special_segments": [
+  "special": [
     {
       "title": "AI Workshop",
       "owner": "Member I",
       "minutes": 20,
-      "after": "guest_introduction",
+      "after": "嘉宾介绍",
       "details": ["Demo", "Practice", "Review"]
     }
   ]

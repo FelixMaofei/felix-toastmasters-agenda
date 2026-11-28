@@ -182,6 +182,24 @@ class AgendaExporterTests(unittest.TestCase):
         self.assertTrue(process.terminated)
         self.assertTrue(process.killed)
 
+    def test_find_chrome_discovers_windows_localappdata_install(self) -> None:
+        with tempfile.TemporaryDirectory() as temp_dir:
+            fake_chrome = (
+                Path(temp_dir)
+                / "Google"
+                / "Chrome"
+                / "Application"
+                / "chrome.exe"
+            )
+            fake_chrome.parent.mkdir(parents=True)
+            fake_chrome.write_bytes(b"fake")
+            with mock.patch.dict(
+                os.environ, {"LOCALAPPDATA": temp_dir}, clear=True
+            ), mock.patch.object(EXPORTER, "CHROME_CANDIDATES", []), mock.patch.object(
+                EXPORTER.shutil, "which", return_value=None
+            ):
+                self.assertEqual(EXPORTER.find_chrome(), str(fake_chrome))
+
 
 class ChromeOutputCompletionRegressionTests(unittest.TestCase):
     @classmethod
@@ -219,9 +237,36 @@ class ChromeOutputCompletionRegressionTests(unittest.TestCase):
             self.assertEqual(EXPORTER.page_count(pdf_path), 1)
             self.assertLess(elapsed, 10)
 
-
-
-
+    def test_single_process_cdp_exports_verified_pdf_and_png(self) -> None:
+        if not self.chrome:
+            self.skipTest("Chrome/Chromium is not available")
+        with tempfile.TemporaryDirectory() as temp_dir:
+            temp_path = Path(temp_dir)
+            html_path = temp_path / "agenda.html"
+            pdf_path = temp_path / "agenda.pdf"
+            png_path = temp_path / "agenda.png"
+            html_path.write_text(
+                "<!doctype html><meta charset='utf-8'>"
+                '<meta name="agenda-page-count" content="1">'
+                "<style>@page{size:A4 portrait;margin:0}"
+                "body,h1{margin:0}.agenda-page{width:210mm;height:297mm;background:#fff}</style>"
+                '<article class="agenda-page"><h1>Agenda</h1></article>',
+                encoding="utf-8",
+            )
+            payload = EXPORTER.export_via_cdp(
+                self.chrome,
+                html_path,
+                pdf_path,
+                png_path,
+                expected_pages=1,
+                has_audit_marker=False,
+                audit_required=False,
+            )
+            self.assertTrue(payload["ok"])
+            self.assertEqual(payload["export_engine"], "cdp")
+            self.assertEqual(payload["pages"], 1)
+            self.assertTrue(EXPORTER.chrome_output_is_complete(pdf_path))
+            self.assertTrue(EXPORTER.chrome_output_is_complete(png_path))
 
 
 if __name__ == "__main__":

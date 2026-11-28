@@ -101,9 +101,14 @@ ROLE_ALIASES: dict[str, tuple[str, ...]] = {
         "meeting rules host",
         "会议规则",
         "会议规则负责人",
+        "会议规则介绍",
         "规则介绍",
+        "规则介绍官",
         "规则宣讲",
+        "规则宣讲官",
         "规则官",
+        "开场规则",
+        "会场规则",
         "事务官",
         "事务官开场",
         "会场事务官",
@@ -115,10 +120,14 @@ ROLE_ALIASES: dict[str, tuple[str, ...]] = {
         "toastmaster",
         "toastmaster of the day",
         "tmod",
+        "tm",
         "meeting toastmaster",
         "总主持",
         "总主持人",
         "大会主持",
+        "大会主持人",
+        "例会主持",
+        "例会总主持",
         "会议总主持",
     ),
     "timer": (
@@ -136,11 +145,15 @@ ROLE_ALIASES: dict[str, tuple[str, ...]] = {
         "filler word counter",
         "哼哈官",
         "赘语官",
+        "赘语记录官",
+        "语气词官",
         "语气词记录员",
     ),
     "grammarian": (
         "grammarian",
         "语法官",
+        "语言官",
+        "词句官",
     ),
     "guest_host": (
         "guest_host",
@@ -152,6 +165,11 @@ ROLE_ALIASES: dict[str, tuple[str, ...]] = {
         "嘉宾介绍人",
         "嘉宾介绍负责人",
         "嘉宾主持",
+        "嘉宾欢迎",
+        "欢迎嘉宾",
+        "来宾介绍",
+        "来宾介绍人",
+        "来宾主持",
     ),
     "sharing_host": (
         "sharing_host",
@@ -159,9 +177,13 @@ ROLE_ALIASES: dict[str, tuple[str, ...]] = {
         "sharing",
         "sharing session host",
         "真情分享",
+        "真情分享官",
+        "真情分享人",
         "真情分享主持",
         "真情分享主持人",
         "分享主持",
+        "分享官",
+        "分享环节",
         "分享环节负责人",
     ),
     "general_evaluator": (
@@ -170,7 +192,11 @@ ROLE_ALIASES: dict[str, tuple[str, ...]] = {
         "ge",
         "总点评",
         "总点评官",
+        "总点评人",
+        "总评",
         "总评官",
+        "总评估",
+        "总评估官",
     ),
     "awards_host": (
         "awards_host",
@@ -178,7 +204,11 @@ ROLE_ALIASES: dict[str, tuple[str, ...]] = {
         "award host",
         "awards",
         "颁奖主持",
+        "颁奖官",
+        "颁奖嘉宾",
         "颁奖负责人",
+        "颁奖典礼",
+        "颁奖环节",
         "颁奖",
     ),
 }
@@ -231,6 +261,72 @@ def _alias_index(groups: Mapping[str, Iterable[str]]) -> dict[str, str]:
 
 ROLE_INDEX = _alias_index(ROLE_ALIASES)
 
+MISPLACED_ROLE_HINTS: dict[str, str] = {
+    **{
+        _token(alias): "put Table Topics host in impromptu.host instead of roles"
+        for alias in (
+            "ttm",
+            "table topics",
+            "table topics master",
+            "table topics host",
+            "impromptu host",
+            "impromptu master",
+            "即兴主持",
+            "即兴主持人",
+            "即兴演讲主持",
+            "即兴演讲主持人",
+            "即兴环节主持",
+            "即兴环节主持人",
+            "即兴演讲",
+        )
+    },
+    **{
+        _token(alias): "put Table Topics evaluator in impromptu.evaluator instead of roles"
+        for alias in (
+            "tte",
+            "table topics evaluator",
+            "table topics evaluation",
+            "impromptu evaluator",
+            "即兴点评",
+            "即兴点评官",
+            "即兴演讲点评",
+            "即兴演讲点评官",
+        )
+    },
+    **{
+        _token(alias): "put prepared speakers and evaluators in speeches[] instead of roles"
+        for alias in (
+            "speaker",
+            "prepared speaker",
+            "prepared speech",
+            "备稿演讲",
+            "备稿演讲者",
+            "演讲者",
+            "备稿点评",
+            "备稿点评官",
+            "个人点评",
+            "ie",
+            "individual evaluator",
+        )
+    },
+}
+
+FIELD_RENAME_HINTS: dict[tuple[str, str], str] = {
+    ("", "prepared_speeches"): "use 'speeches' instead of 'prepared_speeches'",
+    ("", "special_segments"): "use 'special' instead of 'special_segments'",
+    ("", "standard_overrides"): "use 'agenda_overrides' instead of 'standard_overrides'",
+    ("roles", "id"): "use 'role' instead of 'id'",
+    ("roles", "name"): "use 'person' instead of 'name'",
+    ("backstage", "id"): "use 'role' instead of 'id'",
+    ("backstage", "name"): "use 'person' instead of 'name'",
+    ("special", "person"): "use 'owner' instead of 'person'",
+    ("speeches", "name"): "use 'speaker' instead of 'name'",
+    ("impromptu", "person"): "use 'host' instead of 'person'",
+    ("impromptu", "owner"): "use 'host' instead of 'owner'",
+}
+
+BILINGUAL_SPLIT_RE = re.compile(r"\s*[/／|｜]\s*")
+
 BACKSTAGE_ALIASES: dict[str, tuple[str, ...]] = {
     "photographer": (
         "photographer",
@@ -238,7 +334,9 @@ BACKSTAGE_ALIASES: dict[str, tuple[str, ...]] = {
         "photo",
         "拍照官",
         "摄影官",
+        "摄影师",
         "摄影",
+        "摄像",
         "拍照",
     ),
     "slides": (
@@ -247,7 +345,10 @@ BACKSTAGE_ALIASES: dict[str, tuple[str, ...]] = {
         "ppt",
         "ppt operator",
         "场控/ppt",
+        "场控ppt",
         "场控",
+        "控场",
+        "投屏",
         "幻灯片",
         "幻灯片播放",
     ),
@@ -257,6 +358,8 @@ BACKSTAGE_ALIASES: dict[str, tuple[str, ...]] = {
         "voting link",
         "投票",
         "投票官",
+        "计票",
+        "计票官",
         "投票链接",
     ),
 }
@@ -423,13 +526,18 @@ def _check_fields(
     path: str,
     errors: list[dict[str, Any]],
 ) -> None:
+    scope = re.sub(r"\[\d+\]$", "", path)
     for field in sorted(set(value) - allowed):
         child_path = f"{path}.{field}" if path else field
+        hint = FIELD_RENAME_HINTS.get((scope, field))
+        message = f"{child_path} is not part of simple_version 1"
+        if hint:
+            message = f"{message}; {hint}"
         _add_error(
             errors,
             code="unknown_field",
             path=child_path,
-            message=f"{child_path} is not part of simple_version 1",
+            message=message,
             value=value[field],
         )
 
@@ -460,14 +568,46 @@ def _required_text(
     return value.strip()
 
 
+def _coerce_minutes(value: Any) -> int | float | None:
+    """Accept numbers as well as common text durations like '15分钟' or '5-7分钟'."""
+
+    if isinstance(value, bool):
+        return None
+    if isinstance(value, (int, float)):
+        number = float(value)
+    elif isinstance(value, str):
+        text = unicodedata.normalize("NFKC", value).strip()
+        range_match = re.fullmatch(
+            r"(\d+(?:\.\d+)?)\s*[-~–—至到]\s*(\d+(?:\.\d+)?)\s*(?:分钟|分|min|mins|minutes?)?",
+            text,
+            flags=re.IGNORECASE,
+        )
+        if range_match:
+            number = float(range_match.group(2))
+        else:
+            single_match = re.fullmatch(
+                r"(\d+(?:\.\d+)?)\s*(?:分钟|分|min|mins|minutes?)?",
+                text,
+                flags=re.IGNORECASE,
+            )
+            if not single_match:
+                return None
+            number = float(single_match.group(1))
+    else:
+        return None
+    if number <= 0 or abs(number * 2 - round(number * 2)) > 1e-9:
+        return None
+    return int(number) if number.is_integer() else number
+
+
 def _validate_minutes(
     value: Any,
     path: str,
     errors: list[dict[str, Any]],
     *,
     required: bool = False,
-) -> None:
-    if value is _MISSING:
+) -> int | float | None:
+    if value is _MISSING or value is None:
         if required:
             _add_error(
                 errors,
@@ -475,8 +615,9 @@ def _validate_minutes(
                 path=path,
                 message=f"{path} needs a confirmed duration",
             )
-        return
-    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    coerced = _coerce_minutes(value)
+    if coerced is None:
         _add_error(
             errors,
             code="invalid_minutes",
@@ -484,16 +625,35 @@ def _validate_minutes(
             message=f"{path} must be a positive number in 0.5-minute increments",
             value=value,
         )
-        return
-    number = float(value)
-    if number <= 0 or abs(number * 2 - round(number * 2)) > 1e-9:
-        _add_error(
-            errors,
-            code="invalid_minutes",
-            path=path,
-            message=f"{path} must be a positive number in 0.5-minute increments",
-            value=value,
+        return None
+    return coerced
+
+
+def _normalize_meeting_clocks(meeting: dict[str, Any]) -> None:
+    """Normalize full-width colons and combined start-end ranges from weak models."""
+
+    raw_start = meeting.get("start")
+    if isinstance(raw_start, str):
+        norm_start = unicodedata.normalize("NFKC", raw_start).strip()
+        range_match = re.search(
+            r"(\d{1,2})\s*[:.]\s*(\d{2})\s*[-~–—至到]\s*(\d{1,2})\s*[:.]\s*(\d{2})",
+            norm_start,
         )
+        if range_match:
+            meeting["start"] = f"{int(range_match.group(1)):02d}:{range_match.group(2)}"
+            if _is_unresolved(meeting.get("end")):
+                meeting["end"] = f"{int(range_match.group(3)):02d}:{range_match.group(4)}"
+        else:
+            single = re.search(r"(\d{1,2})\s*[:.]\s*(\d{2})", norm_start)
+            if single:
+                meeting["start"] = f"{int(single.group(1)):02d}:{single.group(2)}"
+
+    raw_end = meeting.get("end")
+    if isinstance(raw_end, str):
+        norm_end = unicodedata.normalize("NFKC", raw_end).strip()
+        single = re.search(r"(\d{1,2})\s*[:.]\s*(\d{2})", norm_end)
+        if single:
+            meeting["end"] = f"{int(single.group(1)):02d}:{single.group(2)}"
 
 
 def _copy_known_fields(
@@ -501,6 +661,22 @@ def _copy_known_fields(
     allowed: set[str],
 ) -> dict[str, Any]:
     return {key: deepcopy(source[key]) for key in source if key in allowed}
+
+
+def _resolve_bilingual_role(text: str) -> str | None:
+    parts = [part.strip() for part in BILINGUAL_SPLIT_RE.split(text) if part.strip()]
+    if len(parts) < 2:
+        return None
+    resolved: set[str] = set()
+    for part in parts:
+        token = _token(part)
+        if token in AMBIGUOUS_ROLE_ALIASES:
+            return None
+        canonical = ROLE_INDEX.get(token)
+        if canonical is None:
+            return None
+        resolved.add(canonical)
+    return next(iter(resolved)) if len(resolved) == 1 else None
 
 
 def normalize_role(
@@ -527,13 +703,19 @@ def normalize_role(
         )
         result = None
     else:
-        result = ROLE_INDEX.get(token)
+        result = ROLE_INDEX.get(token) or _resolve_bilingual_role(text)
         if result is None:
+            hint = MISPLACED_ROLE_HINTS.get(token)
+            if hint is None and token in BACKSTAGE_INDEX:
+                hint = "put backstage roles (photographer/slides/voting) in backstage[] instead of roles"
+            message = f"{path} is not a supported meeting role"
+            if hint:
+                message = f"{message}; {hint}"
             _add_error(
                 local_errors,
                 code="unknown_role",
                 path=path,
-                message=f"{path} is not a supported meeting role",
+                message=message,
                 value=value,
                 candidates=ROLE_ALIASES.keys(),
             )
@@ -551,19 +733,7 @@ def _strip_anchor_wrapper(value: str) -> str:
     return text
 
 
-def normalize_after(
-    value: Any,
-    *,
-    path: str = "after",
-    errors: list[dict[str, Any]] | None = None,
-) -> str | None:
-    local_errors = errors if errors is not None else []
-    text = _required_text(value, path, local_errors)
-    if not text:
-        if errors is None:
-            raise SimpleInputError(local_errors)
-        return None
-    phrase = _strip_anchor_wrapper(text)
+def _match_single_after(phrase: str) -> str | None:
     canonical_match = re.fullmatch(
         r"(prepared_speech|prepared_evaluation)\s*:\s*([1-9]\d*)",
         phrase.casefold(),
@@ -589,7 +759,40 @@ def normalize_after(
         match = re.fullmatch(pattern, token)
         if match:
             return f"{prefix}:{int(match.group(1))}"
+    return None
 
+
+def _resolve_bilingual_after(phrase: str) -> str | None:
+    parts = [part.strip() for part in BILINGUAL_SPLIT_RE.split(phrase) if part.strip()]
+    if len(parts) < 2:
+        return None
+    resolved: set[str] = set()
+    for part in parts:
+        matched = _match_single_after(_strip_anchor_wrapper(part))
+        if matched is None:
+            return None
+        resolved.add(matched)
+    return next(iter(resolved)) if len(resolved) == 1 else None
+
+
+def normalize_after(
+    value: Any,
+    *,
+    path: str = "after",
+    errors: list[dict[str, Any]] | None = None,
+) -> str | None:
+    local_errors = errors if errors is not None else []
+    text = _required_text(value, path, local_errors)
+    if not text:
+        if errors is None:
+            raise SimpleInputError(local_errors)
+        return None
+    phrase = _strip_anchor_wrapper(text)
+    matched = _match_single_after(phrase) or _resolve_bilingual_after(phrase)
+    if matched is not None:
+        return matched
+
+    token = _token(phrase)
     if token in AMBIGUOUS_ANCHORS:
         _add_error(
             local_errors,
@@ -689,12 +892,18 @@ def _convert_speeches(value: Any, errors: list[dict[str, Any]]) -> list[dict[str
         converted["speaker"] = _required_text(
             row.get("speaker"), f"{path}.speaker", errors
         )
-        _validate_minutes(row.get("minutes", _MISSING), f"{path}.minutes", errors)
-        _validate_minutes(
+        speech_minutes = _validate_minutes(
+            row.get("minutes", _MISSING), f"{path}.minutes", errors
+        )
+        if speech_minutes is not None:
+            converted["minutes"] = speech_minutes
+        eval_minutes = _validate_minutes(
             row.get("evaluation_minutes", _MISSING),
             f"{path}.evaluation_minutes",
             errors,
         )
+        if eval_minutes is not None:
+            converted["evaluation_minutes"] = eval_minutes
         evaluation_enabled = row.get("evaluation_enabled", True)
         if not isinstance(evaluation_enabled, bool):
             _add_error(
@@ -746,22 +955,26 @@ def _convert_impromptu(value: Any, errors: list[dict[str, Any]]) -> dict[str, An
     _check_fields(row, IMPROMPTU_FIELDS, "impromptu", errors)
     converted = _copy_known_fields(row, IMPROMPTU_FIELDS)
     converted["host"] = _required_text(row.get("host"), "impromptu.host", errors)
-    _validate_minutes(
+    tt_minutes = _validate_minutes(
         row.get("minutes", _MISSING),
         "impromptu.minutes",
         errors,
         required=True,
     )
+    if tt_minutes is not None:
+        converted["minutes"] = tt_minutes
     if "evaluator" in row:
         converted["evaluator"] = _required_text(
             row.get("evaluator"), "impromptu.evaluator", errors
         )
-        _validate_minutes(
+        tt_eval_minutes = _validate_minutes(
             row.get("evaluation_minutes", _MISSING),
             "impromptu.evaluation_minutes",
             errors,
             required=True,
         )
+        if tt_eval_minutes is not None:
+            converted["evaluation_minutes"] = tt_eval_minutes
     elif "evaluation_minutes" in row:
         _add_error(
             errors,
@@ -838,9 +1051,11 @@ def _convert_special(value: Any, errors: list[dict[str, Any]]) -> list[dict[str,
         converted = _copy_known_fields(row, SPECIAL_FIELDS)
         converted["title"] = _required_text(row.get("title"), f"{path}.title", errors)
         converted["owner"] = _required_text(row.get("owner"), f"{path}.owner", errors)
-        _validate_minutes(
+        special_minutes = _validate_minutes(
             row.get("minutes", _MISSING), f"{path}.minutes", errors, required=True
         )
+        if special_minutes is not None:
+            converted["minutes"] = special_minutes
         anchor = normalize_after(row.get("after"), path=f"{path}.after", errors=errors)
         if anchor is not None:
             converted["after"] = anchor
@@ -916,9 +1131,11 @@ def convert_simple_input(data: Mapping[str, Any]) -> dict[str, Any]:
         else:
             canonical_club["language"] = normalized_language
 
+    canonical_meeting = _copy_known_fields(meeting, MEETING_FIELDS)
+    _normalize_meeting_clocks(canonical_meeting)
     canonical: dict[str, Any] = {
         "club": canonical_club,
-        "meeting": _copy_known_fields(meeting, MEETING_FIELDS),
+        "meeting": canonical_meeting,
         "roles": _convert_roles(data.get("roles", []), errors),
         "prepared_speeches": _convert_speeches(data.get("speeches", []), errors),
         "impromptu": _convert_impromptu(data.get("impromptu"), errors),
@@ -926,7 +1143,7 @@ def convert_simple_input(data: Mapping[str, Any]) -> dict[str, Any]:
         "special_segments": _convert_special(data.get("special", []), errors),
     }
     for field in PASSTHROUGH_TOP_LEVEL_FIELDS:
-        if field in data:
+        if field in data and data[field] is not None:
             canonical[field] = deepcopy(data[field])
 
     if errors:

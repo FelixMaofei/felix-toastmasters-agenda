@@ -1315,6 +1315,76 @@ class V3RunnerTests(unittest.TestCase):
             self.assertTrue(payload["last_good_preserved"])
             self.assertIn("v3-preview marker is missing", payload["errors"][0])
 
+    def test_no_browser_fallback_delivers_offline_html_and_finalizes_cleanly(self) -> None:
+        with tempfile.TemporaryDirectory() as temp_text:
+            temp_dir = Path(temp_text)
+            input_path = temp_dir / "meeting.json"
+            output_dir = temp_dir / "output"
+            input_path.write_text(
+                json.dumps(example(), ensure_ascii=False), encoding="utf-8"
+            )
+            confirm_stdout = io.StringIO()
+            with contextlib.redirect_stdout(confirm_stdout):
+                self.assertEqual(
+                    RUNNER.confirm_text(
+                        argparse.Namespace(
+                            input_json=input_path,
+                            output_dir=output_dir,
+                            club_profile=None,
+                            update_club_profile=False,
+                            profile_root=None,
+                            confirm_overtime_minutes=None,
+                        )
+                    ),
+                    0,
+                )
+            confirmed = json.loads(confirm_stdout.getvalue())
+
+            def missing_chrome(_command: list[str], **_kwargs: object):
+                return 2, {
+                    "ok": False,
+                    "error_code": "chrome_not_found",
+                    "errors": ["Chrome/Edge/Chromium is required"],
+                }
+
+            image_stdout = io.StringIO()
+            with mock.patch.object(
+                RUNNER, "run_json_command", side_effect=missing_chrome
+            ), contextlib.redirect_stdout(image_stdout):
+                self.assertEqual(
+                    RUNNER.image_from_confirmed(
+                        argparse.Namespace(
+                            input_computed=output_dir / "agenda.computed.json",
+                            confirmed_sha256=confirmed["facts_sha256"],
+                            output_dir=output_dir,
+                            view_patch=None,
+                        )
+                    ),
+                    0,
+                )
+            preview_payload = json.loads(image_stdout.getvalue())
+            self.assertEqual(preview_payload["stage"], "preview_ready")
+            self.assertEqual(preview_payload["delivery_mode"], "fallback_no_browser")
+            self.assertTrue((output_dir / "agenda.preview.html").is_file())
+            self.assertTrue(preview_payload["warnings"])
+
+            final_stdout = io.StringIO()
+            with contextlib.redirect_stdout(final_stdout):
+                self.assertEqual(
+                    RUNNER.finalize(
+                        argparse.Namespace(
+                            input_html=output_dir / "agenda.preview.html",
+                            output_dir=output_dir,
+                            v3_final=True,
+                        )
+                    ),
+                    0,
+                )
+            final_payload = json.loads(final_stdout.getvalue())
+            self.assertEqual(final_payload["stage"], "finalized")
+            self.assertEqual(final_payload["delivery_mode"], "fallback_no_browser")
+            self.assertTrue((output_dir / "agenda.html").is_file())
+
 
 if __name__ == "__main__":
     unittest.main()

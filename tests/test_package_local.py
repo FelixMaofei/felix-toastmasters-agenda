@@ -53,6 +53,7 @@ class LocalPackageTests(unittest.TestCase):
                     "agenda_renderer.py",
                     "build_agenda.py",
                     "export_a4.py",
+                    "export_xlsx.py",
                     "run_agenda.py",
                     "simple_input.py",
                 },

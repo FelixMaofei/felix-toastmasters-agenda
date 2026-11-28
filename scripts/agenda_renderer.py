@@ -12,6 +12,7 @@ It never chooses a meeting template, recalculates the agenda, or rewrites facts.
 from __future__ import annotations
 
 import base64
+import html as html_lib
 import re
 from collections.abc import Mapping, Sequence
 from functools import lru_cache
@@ -117,7 +118,10 @@ COLUMN_LABELS = {
 FONT_IMPORT_RE = re.compile(
     r"""@import\s+url\((?:"|')?\./fonts/noto-sans-sc/index\.css(?:"|')?\);\s*"""
 )
+FONT_FACE_BLOCK_RE = re.compile(r"@font-face\s*\{[^}]+\}", re.DOTALL)
 FONT_URL_RE = re.compile(r"""url\((?:"|')?(\./files/[^)"']+)(?:"|')?\)""")
+UNICODE_RANGE_RE = re.compile(r"unicode-range\s*:\s*([^;]+);", re.IGNORECASE)
+HTML_TAG_RE = re.compile(r"<[^>]+>")
 DATA_IMAGE_RE = re.compile(
     r"^data:image/(?:png|jpe?g|webp);base64,[A-Za-z0-9+/=\s]+$",
     re.IGNORECASE,
@@ -174,18 +178,55 @@ VISUAL_AUDIT_SCRIPT = r"""
       }
     }
 
-    if (document.fonts && !document.fonts.check('12px "Noto Sans SC Variable"')) {
+    if (document.documentElement.dataset.bundledFont !== "0" && document.fonts && !document.fonts.check('12px "Noto Sans SC Variable"')) {
       fail("font_missing", "bundled agenda font did not load");
     }
-    writeResult({ok: failures.length === 0, failures});
+    const report = {ok: failures.length === 0, failures};
+    writeResult(report);
+    return report;
   };
 
+  window.__agendaRunAudit = audit;
+  const bar = document.getElementById("agenda-print-toolbar");
+  if (bar && !navigator.webdriver && !/HeadlessChrome|PhantomJS/i.test(navigator.userAgent)) {
+    bar.style.display = "flex";
+  }
   audit().catch((error) => writeResult({
     ok: false,
     failures: [{code: "audit_exception", detail: String(error)}]
   }));
 })();
 </script>
+"""
+
+INTERACTIVE_TOOLBAR_CSS = """
+.agenda-toolbar {
+  display: none;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  width: 210mm;
+  margin: 0 auto 8px;
+  padding: 8px 14px;
+  background: #004165;
+  color: #fff;
+  font-size: 13px;
+  border-radius: 0 0 6px 6px;
+}
+.agenda-toolbar button {
+  padding: 6px 14px;
+  border: 0;
+  border-radius: 4px;
+  background: #d6a82d;
+  color: #142c3d;
+  font-weight: 700;
+  cursor: pointer;
+}
+@media print {
+  .agenda-toolbar {
+    display: none !important;
+  }
+}
 """
 
 
@@ -956,37 +997,146 @@ def _data_uri(path: Path, mime: str) -> str:
     return f"data:{mime};base64,{encoded}"
 
 
+@lru_cache(maxsize=256)
+def _cached_font_data_uri(font_path_text: str) -> str:
+    return _data_uri(Path(font_path_text), "font/woff2")
+
+
+def _parse_unicode_ranges(block: str) -> tuple[tuple[int, int], ...] | None:
+    match = UNICODE_RANGE_RE.search(block)
+    if not match:
+        return None
+    ranges: list[tuple[int, int]] = []
+    for raw_part in match.group(1).split(","):
+        part = raw_part.strip()
+        if not part.upper().startswith("U+"):
+            continue
+        spec = part[2:]
+        if "-" in spec:
+            low_text, high_text = spec.split("-", 1)
+            ranges.append((int(low_text, 16), int(high_text, 16)))
+        elif "?" in spec:
+            ranges.append(
+                (int(spec.replace("?", "0"), 16), int(spec.replace("?", "F"), 16))
+            )
+        else:
+            point = int(spec, 16)
+            ranges.append((point, point))
+    return tuple(ranges) if ranges else None
+
+
+def _ranges_match_codepoints(
+    ranges: tuple[tuple[int, int], ...] | None,
+    codepoints: frozenset[int],
+) -> bool:
+    if ranges is None:
+        return True
+    for low, high in ranges:
+        if low == high:
+            if low in codepoints:
+                return True
+        else:
+            for cp in codepoints:
+                if low <= cp <= high:
+                    return True
+    return False
+
+
 @lru_cache(maxsize=8)
-def _bundled_assets(skill_dir_text: str) -> tuple[str, str]:
+def _parsed_asset_bundle(
+    skill_dir_text: str,
+) -> tuple[str, tuple[tuple[str, tuple[tuple[int, int], ...] | None, tuple[tuple[str, str], ...]], ...], str]:
     skill_dir = Path(skill_dir_text)
     css_path = skill_dir / "assets" / "agenda.css"
     font_css_path = skill_dir / "assets" / "fonts" / "noto-sans-sc" / "index.css"
     logo_path = skill_dir / "assets" / "toastmasters-logo.png"
-    for path in (css_path, font_css_path, logo_path):
-        if not path.is_file():
-            raise AgendaRenderError(f"required packaged asset is missing: {path.name}")
+    logo_b64_path = skill_dir / "assets" / "toastmasters-logo.png.b64.txt"
+    if not css_path.is_file():
+        raise AgendaRenderError(f"required packaged asset is missing: {css_path.name}")
+    if not logo_path.is_file() and not logo_b64_path.is_file():
+        raise AgendaRenderError("required packaged asset is missing: toastmasters-logo.png")
 
-    css = css_path.read_text(encoding="utf-8")
-    css = FONT_IMPORT_RE.sub("", css)
-    font_css = font_css_path.read_text(encoding="utf-8")
-    font_root = font_css_path.parent.resolve()
+    css = FONT_IMPORT_RE.sub("", css_path.read_text(encoding="utf-8"))
+    parsed_blocks: list[
+        tuple[str, tuple[tuple[int, int], ...] | None, tuple[tuple[str, str], ...]]
+    ] = []
+    if font_css_path.is_file():
+        font_css = font_css_path.read_text(encoding="utf-8")
+        font_root = font_css_path.parent.resolve()
+        for block in FONT_FACE_BLOCK_RE.findall(font_css):
+            replacements: list[tuple[str, str]] = []
+            for match in FONT_URL_RE.finditer(block):
+                relative = match.group(1)
+                font_path = (font_css_path.parent / relative).resolve()
+                try:
+                    font_path.relative_to(font_root)
+                except ValueError as exc:
+                    raise AgendaRenderError(
+                        "font CSS references an asset outside the package"
+                    ) from exc
+                if not font_path.is_file():
+                    raise AgendaRenderError(
+                        f"packaged font file is missing: {font_path.name}"
+                    )
+                replacements.append((match.group(0), str(font_path)))
+            if "url(./files/" in block and not replacements:
+                raise AgendaRenderError("not all packaged fonts were inlined")
+            parsed_blocks.append(
+                (block, _parse_unicode_ranges(block), tuple(replacements))
+            )
 
-    def inline_font(match: re.Match[str]) -> str:
-        relative = match.group(1)
-        font_path = (font_css_path.parent / relative).resolve()
-        try:
-            font_path.relative_to(font_root)
-        except ValueError as exc:
-            raise AgendaRenderError("font CSS references an asset outside the package") from exc
-        if not font_path.is_file():
-            raise AgendaRenderError(f"packaged font file is missing: {font_path.name}")
-        return f"url({_data_uri(font_path, 'font/woff2')})"
+    if logo_path.is_file():
+        logo_uri = _data_uri(logo_path, "image/png")
+    else:
+        encoded = "".join(logo_b64_path.read_text(encoding="ascii").split())
+        logo_uri = f"data:image/png;base64,{encoded}"
+    return css, tuple(parsed_blocks), logo_uri
 
-    inlined_fonts = FONT_URL_RE.sub(inline_font, font_css)
-    if "url(./files/" in inlined_fonts:
-        raise AgendaRenderError("not all packaged fonts were inlined")
-    logo_uri = _data_uri(logo_path, "image/png")
-    return f"{inlined_fonts}\n{css}", logo_uri
+
+def _visible_codepoints(markup: str) -> frozenset[int]:
+    plain = html_lib.unescape(HTML_TAG_RE.sub("", markup))
+    points = {ord(ch) for ch in plain}
+    # Always keep basic Latin/digit glyphs so font checks and numbers load reliably
+    # without pulling rare symbol slices.
+    points.update(
+        ord(ch)
+        for ch in "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz :.-/()"
+    )
+    return frozenset(points)
+
+
+def _bundled_assets(
+    skill_dir_text: str,
+    *,
+    codepoints: frozenset[int] | None = None,
+) -> tuple[str, str, bool]:
+    css, parsed_blocks, logo_uri = _parsed_asset_bundle(skill_dir_text)
+    selected_css: list[str] = []
+    for block, ranges, replacements in parsed_blocks:
+        if codepoints is not None and not _ranges_match_codepoints(ranges, codepoints):
+            continue
+        inlined_block = block
+        for raw_url, font_path_text in replacements:
+            inlined_block = inlined_block.replace(
+                raw_url, f"url({_cached_font_data_uri(font_path_text)})"
+            )
+        if "url(./files/" in inlined_block:
+            raise AgendaRenderError("not all packaged fonts were inlined")
+        selected_css.append(inlined_block)
+    if not selected_css and parsed_blocks:
+        block, _, replacements = parsed_blocks[0]
+        inlined_block = block
+        for raw_url, font_path_text in replacements:
+            inlined_block = inlined_block.replace(
+                raw_url, f"url({_cached_font_data_uri(font_path_text)})"
+            )
+        selected_css.append(inlined_block)
+    inlined_fonts = "\n".join(selected_css)
+    return (
+        f"{inlined_fonts}\n{css}\n{INTERACTIVE_TOOLBAR_CSS}",
+        logo_uri,
+        bool(selected_css),
+    )
 
 
 def _meeting_title_parts(
@@ -1031,7 +1181,6 @@ def render_agenda(
     validate_view(computed, view)
 
     root = (skill_dir or Path(__file__).resolve().parent.parent).resolve()
-    css, logo_uri = _bundled_assets(str(root))
     club = _require_mapping(computed.get("club", {}), "agenda.computed.club")
     meeting = _require_mapping(
         computed.get("meeting", {}), "agenda.computed.meeting"
@@ -1097,22 +1246,10 @@ def render_agenda(
     flow_heading = _localize("会议流程", "Meeting Flow", language)
     eyebrow = _localize("头马俱乐部例会", "TOASTMASTERS CLUB MEETING", language)
     page_title = " ".join(part for part in (edition, club_name, agenda_label) if part)
-
-    return f"""<!doctype html>
-<html lang="{_e(document_language)}">
-<head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="agenda-page-count" content="1">
-  <meta name="agenda-workflow" content="v3-preview">
-  <meta name="agenda-visual-audit" content="required">
-  <title>{_e(page_title)}</title>
-  <style>{css}</style>
-</head>
-<body>
-  <article class="agenda-page" data-density="{_e(density)}" data-text-scale="{_e(design['text_scale'])}" data-contrast="{_e(design['contrast'])}" data-language="{_e(language)}" data-auxiliary-columns="{auxiliary_count}">
+    time_check_text = _time_check(summary, language)
+    body_markup = f"""  <article class="agenda-page" data-density="{_e(density)}" data-text-scale="{_e(design['text_scale'])}" data-contrast="{_e(design['contrast'])}" data-language="{_e(language)}" data-auxiliary-columns="{auxiliary_count}">
     <header class="brand-header">
-      <div class="brand-logo"><img src="{logo_uri}" alt="Toastmasters International"></div>
+      <div class="brand-logo"><img src="__LOGO_URI__" alt="Toastmasters International"></div>
       <div class="title-block">
         <p class="eyebrow">{_e(eyebrow)}</p>
         <h1 class="meeting-title">
@@ -1138,10 +1275,41 @@ def render_agenda(
 
     <footer class="page-footer">
       <span class="club-footer">{_e(club_name)}</span>
-      <span class="time-check">{_e(_time_check(summary, language))}</span>
+      <span class="time-check">{_e(time_check_text)}</span>
       <span class="page-mark">1 / 1</span>
     </footer>
-  </article>
+  </article>"""
+    css, logo_uri, has_bundled_font = _bundled_assets(
+        str(root),
+        codepoints=_visible_codepoints(body_markup + page_title),
+    )
+    body_markup = body_markup.replace("__LOGO_URI__", logo_uri, 1)
+    html_font_attr = "" if has_bundled_font else ' data-bundled-font="0"'
+
+    print_btn_label = _localize("打印 / 保存一页 A4 PDF", "Print / Save 1-Page A4 PDF", language)
+    print_tip_label = _localize(
+        "离线会单：点击右侧按钮打印，勾选「背景图形」即可保存完整一页 A4 PDF",
+        "Offline agenda: click Print and enable Background Graphics to save a 1-page A4 PDF",
+        language,
+    )
+
+    return f"""<!doctype html>
+<html lang="{_e(document_language)}"{html_font_attr}>
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="agenda-page-count" content="1">
+  <meta name="agenda-workflow" content="v3-preview">
+  <meta name="agenda-visual-audit" content="required">
+  <title>{_e(page_title)}</title>
+  <style>{css}</style>
+</head>
+<body>
+  <div id="agenda-print-toolbar" class="agenda-toolbar" role="region" aria-label="Export tools">
+    <span>{_e(print_tip_label)}</span>
+    <button type="button" onclick="window.print()">{_e(print_btn_label)}</button>
+  </div>
+{body_markup}
   {VISUAL_AUDIT_SCRIPT}
 </body>
 </html>

@@ -21,6 +21,7 @@ from typing import Any
 SCRIPT_DIR = Path(__file__).resolve().parent
 BUILD_SCRIPT = SCRIPT_DIR / "build_agenda.py"
 EXPORT_SCRIPT = SCRIPT_DIR / "export_a4.py"
+EXPORT_XLSX_SCRIPT = SCRIPT_DIR / "export_xlsx.py"
 RENDERER_SCRIPT = SCRIPT_DIR / "agenda_renderer.py"
 SIMPLE_INPUT_SCRIPT = SCRIPT_DIR / "simple_input.py"
 BUNDLED_PROFILE_ROOT = SCRIPT_DIR.parent / "profiles"
@@ -229,15 +230,41 @@ def is_sha256(value: object) -> bool:
     return isinstance(value, str) and SHA256_RE.fullmatch(value) is not None
 
 
+def try_export_xlsx(computed: dict[str, Any], destination: Path) -> Path | None:
+    """Best-effort formula-powered Excel companion export (requires openpyxl)."""
+
+    if not EXPORT_XLSX_SCRIPT.is_file():
+        return None
+    try:
+        spec = importlib.util.spec_from_file_location(
+            "felix_toastmasters_agenda_xlsx_exporter", EXPORT_XLSX_SCRIPT
+        )
+        if spec is None or spec.loader is None:
+            return None
+        module = importlib.util.module_from_spec(spec)
+        sys.modules[spec.name] = module
+        spec.loader.exec_module(module)
+        export_fn = getattr(module, "export_agenda_xlsx", None)
+        unavailable_exc = getattr(module, "XlsxUnavailableError", RuntimeError)
+        if not callable(export_fn):
+            return None
+        return export_fn(computed, destination, skill_dir=SCRIPT_DIR.parent)
+    except Exception as exc:
+        if exc.__class__.__name__ == "XlsxUnavailableError":
+            return None
+        return None
+
+
 def validate_v3_preview_bundle(
     html_path: Path,
 ) -> tuple[list[str], Path, Path, Path]:
-    """Validate the exact HTML/PDF/PNG set already shown to the user."""
+    """Validate the exact preview set already shown to the user."""
 
     preview_dir = html_path.parent
     manifest_path = preview_dir / V3_PREVIEW_MANIFEST_NAME
     pdf_path = preview_dir / "agenda.preview.pdf"
     png_path = preview_dir / "agenda.preview.png"
+    xlsx_path = preview_dir / "agenda.preview.xlsx"
     errors: list[str] = []
 
     if not has_v3_preview_marker(html_path):
@@ -256,23 +283,44 @@ def validate_v3_preview_bundle(
         errors.append("preview manifest has the wrong workflow version or stage")
     if manifest.get("page_count") != 1:
         errors.append("preview manifest must record exactly one A4 page")
-    expected_outputs = {
-        "html": html_path.name,
-        "pdf": pdf_path.name,
-        "png": png_path.name,
-    }
-    if manifest.get("outputs") != expected_outputs:
+
+    delivery_mode = str(manifest.get("delivery_mode", "full"))
+    manifest_outputs = manifest.get("outputs")
+    if not isinstance(manifest_outputs, dict):
         errors.append("preview manifest does not describe this preview file set")
+        return errors, manifest_path, pdf_path, png_path
+
+    if delivery_mode == "fallback_no_browser":
+        if manifest_outputs.get("html") != html_path.name:
+            errors.append("preview manifest does not describe this preview file set")
+        artifacts: list[tuple[str, Path, bytes | None, str]] = [
+            ("HTML", html_path, None, "html_sha256"),
+        ]
+        if manifest_outputs.get("xlsx"):
+            artifacts.append(("XLSX", xlsx_path, b"PK\x03\x04", "xlsx_sha256"))
+    else:
+        expected_base = {
+            "html": html_path.name,
+            "pdf": pdf_path.name,
+            "png": png_path.name,
+        }
+        actual_base = {
+            k: manifest_outputs.get(k) for k in ("html", "pdf", "png")
+        }
+        if actual_base != expected_base:
+            errors.append("preview manifest does not describe this preview file set")
+        artifacts = [
+            ("HTML", html_path, None, "html_sha256"),
+            ("PDF", pdf_path, b"%PDF-", "pdf_sha256"),
+            ("PNG", png_path, b"\x89PNG\r\n\x1a\n", "png_sha256"),
+        ]
+        if manifest_outputs.get("xlsx") and manifest.get("xlsx_sha256"):
+            artifacts.append(("XLSX", xlsx_path, b"PK\x03\x04", "xlsx_sha256"))
 
     for key in ("facts_sha256", "view_sha256"):
         if not is_sha256(manifest.get(key)):
             errors.append(f"preview manifest is missing a valid {key}")
 
-    artifacts = (
-        ("HTML", html_path, None, "html_sha256"),
-        ("PDF", pdf_path, b"%PDF-", "pdf_sha256"),
-        ("PNG", png_path, b"\x89PNG\r\n\x1a\n", "png_sha256"),
-    )
     for label, path, signature, hash_key in artifacts:
         expected_hash = manifest.get(hash_key)
         if not is_sha256(expected_hash):
@@ -635,9 +683,9 @@ def compute_facts(
                     )
                 else:
                     next_action = (
-                        "Continue the conversation using the listed unresolved items. "
-                        "Group related questions when helpful, do not repeat confirmed facts, "
-                        "then update the same JSON and run confirm again."
+                        "Fix any field-name issues directly using each error's message and "
+                        "candidates (without reading scripts), ask the user only for genuinely "
+                        "missing meeting facts, then update the same JSON and run confirm again."
                     )
                 payload.update(
                     {
@@ -984,16 +1032,18 @@ def render_preview_bundle(
     *,
     facts_sha256: str,
     view_patch: dict[str, Any] | None = None,
+    allow_auto_compact: bool = False,
 ) -> tuple[int, dict[str, Any]]:
     """Render and atomically install the complete approvable preview bundle."""
 
     output_dir = output_dir.expanduser().resolve()
     output_dir.mkdir(parents=True, exist_ok=True)
-    view_data = json_bytes(view)
+    effective_view = deepcopy(view)
+    view_data = json_bytes(effective_view)
     view_sha256 = bytes_sha256(view_data)
     try:
         render_agenda = load_v3_renderer()
-        rendered_html = render_agenda(computed, view, skill_dir=SCRIPT_DIR.parent)
+        rendered_html = render_agenda(computed, effective_view, skill_dir=SCRIPT_DIR.parent)
         if not isinstance(rendered_html, str) or "<html" not in rendered_html.lower():
             raise ValueError("V3 renderer did not return a complete HTML document")
         rendered_html = stabilize_headless_visual_audit(rendered_html)
@@ -1014,23 +1064,28 @@ def render_preview_bundle(
     environment = os.environ.copy()
     if ".workbuddy" in str(SCRIPT_DIR).lower():
         environment["AGENDA_CHROME_NO_SANDBOX"] = "1"
+    compact_applied_in_session = False
     with tempfile.TemporaryDirectory(
         prefix="agenda-preview-staging-", dir=output_dir.parent
     ) as staging_text:
         staging_dir = Path(staging_text)
         staged_html = staging_dir / "agenda.preview.html"
         staged_view = staging_dir / V3_VIEW_NAME
+        staged_xlsx = staging_dir / "agenda.preview.xlsx"
         staged_html.write_text(rendered_html, encoding="utf-8")
         staged_view.write_bytes(view_data)
+        xlsx_created = try_export_xlsx(computed, staged_xlsx) is not None
+        export_command = [
+            sys.executable,
+            str(EXPORT_SCRIPT),
+            str(staged_html),
+        ]
+        if allow_auto_compact and effective_view.get("density") == "balanced":
+            export_command.append("--auto-compact")
+        export_command.extend(["--output-dir", str(staging_dir)])
         try:
             export_code, export_payload = run_json_command(
-                [
-                    sys.executable,
-                    str(EXPORT_SCRIPT),
-                    str(staged_html),
-                    "--output-dir",
-                    str(staging_dir),
-                ],
+                export_command,
                 env=environment,
             )
         except (OSError, subprocess.SubprocessError) as exc:
@@ -1038,7 +1093,11 @@ def render_preview_bundle(
             export_payload = {"ok": False, "errors": [str(exc)]}
         staged_pdf = staging_dir / "agenda.pdf"
         staged_png = staging_dir / "agenda.png"
-        if (
+        browser_missing = (
+            export_code != 0
+            and export_payload.get("error_code") == "chrome_not_found"
+        )
+        if not browser_missing and (
             export_code != 0
             or export_payload.get("ok") is not True
             or export_payload.get("pages") != 1
@@ -1065,35 +1124,83 @@ def render_preview_bundle(
                 },
             )
 
+        if (
+            not browser_missing
+            and export_payload.get("density_applied") == "compact"
+            and effective_view.get("density") != "compact"
+        ):
+            compact_applied_in_session = True
+            effective_view["density"] = "compact"
+            view_data = json_bytes(effective_view)
+            view_sha256 = bytes_sha256(view_data)
+            rendered_html = rendered_html.replace(
+                'data-density="balanced"', 'data-density="compact"', 1
+            )
+            autofit_css = export_payload.get("autofit_css")
+            if isinstance(autofit_css, str) and autofit_css and "</head>" in rendered_html:
+                rendered_html = rendered_html.replace(
+                    "</head>",
+                    f'  <style id="agenda-autofit">{autofit_css}</style>\n</head>',
+                    1,
+                )
+            staged_html.write_text(rendered_html, encoding="utf-8")
+            staged_view.write_bytes(view_data)
+
         preview_html = output_dir / staged_html.name
         preview_pdf = output_dir / "agenda.preview.pdf"
         preview_png = output_dir / "agenda.preview.png"
+        preview_xlsx = output_dir / "agenda.preview.xlsx"
         preview_manifest = output_dir / V3_PREVIEW_MANIFEST_NAME
         view_path = output_dir / V3_VIEW_NAME
         staged_manifest = staging_dir / V3_PREVIEW_MANIFEST_NAME
-        manifest = {
-            "workflow_version": 3,
-            "stage": "preview",
-            "page_count": 1,
-            "facts_sha256": facts_sha256,
-            "view_sha256": view_sha256,
-            "html_sha256": file_sha256(staged_html),
-            "pdf_sha256": file_sha256(staged_pdf),
-            "png_sha256": file_sha256(staged_png),
-            "outputs": {
+
+        if browser_missing:
+            manifest_outputs: dict[str, str] = {"html": preview_html.name}
+            manifest: dict[str, Any] = {
+                "workflow_version": 3,
+                "stage": "preview",
+                "delivery_mode": "fallback_no_browser",
+                "page_count": 1,
+                "facts_sha256": facts_sha256,
+                "view_sha256": view_sha256,
+                "html_sha256": file_sha256(staged_html),
+                "outputs": manifest_outputs,
+            }
+            pairs = [
+                (staged_html, preview_html),
+                (staged_manifest, preview_manifest),
+                (staged_view, view_path),
+            ]
+        else:
+            manifest_outputs = {
                 "html": preview_html.name,
                 "pdf": preview_pdf.name,
                 "png": preview_png.name,
-            },
-        }
+            }
+            manifest = {
+                "workflow_version": 3,
+                "stage": "preview",
+                "delivery_mode": "full",
+                "page_count": 1,
+                "facts_sha256": facts_sha256,
+                "view_sha256": view_sha256,
+                "html_sha256": file_sha256(staged_html),
+                "pdf_sha256": file_sha256(staged_pdf),
+                "png_sha256": file_sha256(staged_png),
+                "outputs": manifest_outputs,
+            }
+            pairs = [
+                (staged_html, preview_html),
+                (staged_pdf, preview_pdf),
+                (staged_png, preview_png),
+                (staged_manifest, preview_manifest),
+                (staged_view, view_path),
+            ]
+        if xlsx_created and staged_xlsx.is_file():
+            manifest_outputs["xlsx"] = preview_xlsx.name
+            manifest["xlsx_sha256"] = file_sha256(staged_xlsx)
+            pairs.append((staged_xlsx, preview_xlsx))
         staged_manifest.write_bytes(json_bytes(manifest))
-        pairs = [
-            (staged_html, preview_html),
-            (staged_pdf, preview_pdf),
-            (staged_png, preview_png),
-            (staged_manifest, preview_manifest),
-            (staged_view, view_path),
-        ]
         patch_path: Path | None = None
         if view_patch is not None:
             staged_patch = staging_dir / V3_VIEW_PATCH_NAME
@@ -1113,6 +1220,42 @@ def render_preview_bundle(
                 },
             )
 
+    if browser_missing:
+        outputs = {
+            "view": str(view_path),
+            "html": str(preview_html),
+            "preview_manifest": str(preview_manifest),
+        }
+        if xlsx_created and preview_xlsx.is_file():
+            outputs["xlsx"] = str(preview_xlsx)
+        if patch_path is not None:
+            outputs["view_patch"] = str(patch_path)
+        fallback_warning = (
+            "本机未检测到 Chrome/Edge 浏览器，已自动降级生成离线网页版会单"
+            + ("与可编辑 Excel 会单" if xlsx_created else "")
+            + "；双击 HTML 文件并点右上角「打印 / 保存一页 A4 PDF」即可出图或打印。"
+        )
+        return (
+            0,
+            {
+                "ok": True,
+                "stage": "preview_ready",
+                "delivery_mode": "fallback_no_browser",
+                "outputs": outputs,
+                "facts_sha256": facts_sha256,
+                "view_sha256": view_sha256,
+                "density": effective_view.get("density"),
+                "compact_retry": False,
+                "warnings": [fallback_warning],
+                "next_action": (
+                    "Deliver agenda.preview.html (and agenda.preview.xlsx if present) "
+                    "with full paths. Tell the user they can open the HTML in any browser "
+                    "to print/save a 1-page A4 PDF, or edit durations directly in Excel "
+                    "where timestamps recalculate automatically."
+                ),
+            },
+        )
+
     outputs = {
         "view": str(view_path),
         "html": str(preview_html),
@@ -1120,6 +1263,8 @@ def render_preview_bundle(
         "png": str(preview_png),
         "preview_manifest": str(preview_manifest),
     }
+    if xlsx_created and preview_xlsx.is_file():
+        outputs["xlsx"] = str(preview_xlsx)
     if patch_path is not None:
         outputs["view_patch"] = str(patch_path)
     return (
@@ -1127,13 +1272,16 @@ def render_preview_bundle(
         {
             "ok": True,
             "stage": "preview_ready",
+            "delivery_mode": "full",
             "outputs": outputs,
             "facts_sha256": facts_sha256,
             "view_sha256": view_sha256,
-            "density": view.get("density"),
+            "density": effective_view.get("density"),
+            "compact_retry": compact_applied_in_session,
             "next_action": (
-                "Show agenda.preview.png now. The user may describe a change in plain "
-                "language or approve this exact preview for immediate delivery."
+                "Show agenda.preview.png now (and mention the editable Excel file if generated). "
+                "The user may describe a change in plain language or approve this exact preview "
+                "for immediate delivery."
             ),
         },
     )
@@ -1239,15 +1387,16 @@ def image_from_confirmed(args: argparse.Namespace) -> int:
         )
         return 2
 
+    patch_controls_density = patch is not None and "density" in patch
     preview_code, preview_payload = render_preview_bundle(
         computed,
         view,
         output_dir,
         facts_sha256=current_hash,
         view_patch=patch,
+        allow_auto_compact=not patch_controls_density,
     )
-    compact_retry = False
-    patch_controls_density = patch is not None and "density" in patch
+    compact_retry = bool(preview_payload.get("compact_retry", False))
     if (
         preview_code != 0
         and not patch_controls_density
@@ -1278,7 +1427,7 @@ def image_from_confirmed(args: argparse.Namespace) -> int:
             "outputs": preview_outputs,
             "computed": computed.get("computed", {}),
             "language": computed.get("club", {}).get("language"),
-            "warnings": [],
+            "warnings": preview_payload.get("warnings", []),
             "errors": [],
             "compact_retry": compact_retry,
         }
@@ -1359,15 +1508,16 @@ def first(args: argparse.Namespace) -> int:
         str(facts_outputs.get("computed_json", output_dir / "agenda.computed.json"))
     )
     facts_hash = file_sha256(computed_path)
+    patch_controls_density = patch is not None and "density" in patch
     preview_code, preview_payload = render_preview_bundle(
         computed,
         view,
         output_dir,
         facts_sha256=facts_hash,
         view_patch=patch,
+        allow_auto_compact=not patch_controls_density,
     )
-    compact_retry = False
-    patch_controls_density = patch is not None and "density" in patch
+    compact_retry = bool(preview_payload.get("compact_retry", False))
     if (
         preview_code != 0
         and not patch_controls_density
@@ -1487,15 +1637,51 @@ def finalize_v3_preview(args: argparse.Namespace) -> int:
             last_good_paths=last_good_paths,
         )
 
+    preview_dir = html_path.parent
+    preview_xlsx = preview_dir / "agenda.preview.xlsx"
+    manifest_data = load_json_object(manifest_path, "preview manifest")
+    delivery_mode = str(manifest_data.get("delivery_mode", "full"))
+
+    if delivery_mode == "fallback_no_browser":
+        current_html = output_dir / "agenda.html"
+        current_xlsx = output_dir / "agenda.xlsx"
+        commit_pairs: list[tuple[Path, Path]] = [(html_path, current_html)]
+        if preview_xlsx.is_file():
+            commit_pairs.append((preview_xlsx, current_xlsx))
+        try:
+            copy_pairs_atomically(commit_pairs)
+        except OSError as exc:
+            return emit_finalize_failure(
+                {"errors": [f"agenda files could not be committed: {exc}"]},
+                export_exit_code=2,
+                last_good_paths=last_good_paths,
+            )
+        result_payload: dict[str, Any] = {
+            "ok": True,
+            "stage": "finalized",
+            "delivery_mode": "fallback_no_browser",
+            "pages": 1,
+            "html": str(current_html),
+            "preview_manifest": str(manifest_path),
+            "next_action": "Deliver the offline HTML (and editable Excel if present) with full paths.",
+        }
+        if preview_xlsx.is_file():
+            result_payload["xlsx"] = str(current_xlsx)
+        emit(result_payload)
+        return 0
+
     previous_pdf = output_dir / "agenda.previous.pdf"
     previous_png = output_dir / "agenda.previous.png"
+    current_xlsx = output_dir / "agenda.xlsx"
     previous_version_paths: list[str] = []
-    commit_pairs: list[tuple[Path, Path]] = []
+    commit_pairs = []
     if has_last_good:
         commit_pairs.extend(
             [(current_pdf, previous_pdf), (current_png, previous_png)]
         )
     commit_pairs.extend([(preview_pdf, current_pdf), (preview_png, current_png)])
+    if preview_xlsx.is_file():
+        commit_pairs.append((preview_xlsx, current_xlsx))
     try:
         copy_pairs_atomically(commit_pairs)
         if has_last_good:
@@ -1513,19 +1699,21 @@ def finalize_v3_preview(args: argparse.Namespace) -> int:
                 stale_page.unlink()
             except OSError:
                 pass
-    emit(
-        {
-            "ok": True,
-            "stage": "finalized",
-            "pages": 1,
-            "pdf": str(current_pdf),
-            "png": str(current_png),
-            "pngs": [str(current_png)],
-            "preview_manifest": str(manifest_path),
-            "previous_version_paths": previous_version_paths,
-            "next_action": "Deliver the PDF and PNG without redesigning them.",
-        }
-    )
+    final_payload: dict[str, Any] = {
+        "ok": True,
+        "stage": "finalized",
+        "delivery_mode": "full",
+        "pages": 1,
+        "pdf": str(current_pdf),
+        "png": str(current_png),
+        "pngs": [str(current_png)],
+        "preview_manifest": str(manifest_path),
+        "previous_version_paths": previous_version_paths,
+        "next_action": "Deliver the PDF and PNG (plus editable Excel if present) without redesigning them.",
+    }
+    if preview_xlsx.is_file():
+        final_payload["xlsx"] = str(current_xlsx)
+    emit(final_payload)
     return 0
 
 
