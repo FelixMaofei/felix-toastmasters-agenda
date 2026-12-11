@@ -246,8 +246,9 @@ def export_agenda_xlsx(
                 )
                 logo_source = io.BytesIO(raw)
             logo = XLImage(logo_source)
-            logo.width = 58
-            logo.height = 48
+            scale = min(58 / logo.width, 48 / logo.height)
+            logo.width *= scale
+            logo.height *= scale
             ws.add_image(logo, "A1")
         except Exception:
             pass
